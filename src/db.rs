@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 mod db_embeddings;
 #[path = "db_migrations.rs"]
 mod db_migrations;
+#[path = "db_telegram.rs"]
+mod db_telegram;
 
 /// Intermediate row type for message loading.
 struct RawMessage {
