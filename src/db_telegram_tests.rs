@@ -176,10 +176,10 @@ fn migrates_existing_messages_and_draft_reply_table_without_losing_embeddings() 
     )
     .unwrap();
     drop(conn);
-    for _ in 0..2 {
+    for iteration in 0..2 {
         let db = Database::new(&path, std::path::Path::new("schema")).unwrap();
         let history = db.load_messages("-123", 10, None).unwrap();
-        assert_eq!(history.len(), 1);
+        assert_eq!(history.len(), 1 + iteration);
         assert_eq!(history[0].text_content(), "Existing answer");
         let search = db
             .search_embeddings("-123", &[1.0, 0.0], "model", 10, 10)
@@ -188,7 +188,16 @@ fn migrates_existing_messages_and_draft_reply_table_without_losing_embeddings() 
         let context = db
             .telegram_reply_context(&message(3, "Next", Some(message(2, "First reply", None))))
             .unwrap();
-        assert!(context.find("Original question").unwrap() < context.find("First reply").unwrap());
+        assert!(
+            context.find("Original question").unwrap()
+                < context
+                    .find(if iteration == 0 {
+                        "First reply"
+                    } else {
+                        "Prepared reply"
+                    })
+                    .unwrap()
+        );
         let legacy: i64 = db
             .lock_conn()
             .query_row(
@@ -198,5 +207,10 @@ fn migrates_existing_messages_and_draft_reply_table_without_losing_embeddings() 
             )
             .unwrap();
         assert_eq!(legacy, 0);
+        // A migrated snapshot has no receive timestamp; promotion must make it
+        // visible after an existing conversation cutoff.
+        db.save_telegram_user_message("-123", 2, &ChatMessage::user("Prepared reply"))
+            .unwrap();
+        assert_eq!(db.load_messages("-123", 10, Some(1)).unwrap().len(), 2);
     }
 }

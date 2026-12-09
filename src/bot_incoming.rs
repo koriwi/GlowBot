@@ -144,6 +144,7 @@ pub async fn process_message_impl(
         sender_name,
         sent_at,
         &reply_context,
+        telegram_message.map(|m| m.id.0),
         tools_enabled,
         tg_bot,
         Some((
@@ -168,5 +169,36 @@ pub(super) fn prepend_reply_context(message: &mut crate::openrouter::ChatMessage
                 text: context.to_string(),
             },
         ),
+    }
+}
+
+/// Save the prepared Telegram message in its original row, preserving embedding identity.
+pub(super) fn save_current_message(
+    db: &crate::db::Database,
+    chat_id: &str,
+    telegram_id: Option<i32>,
+    current: &crate::openrouter::ChatMessage,
+) -> anyhow::Result<Vec<i64>> {
+    match telegram_id {
+        Some(id) => Ok(vec![db.save_telegram_user_message(chat_id, id, current)?]),
+        None => db.save_messages(chat_id, std::slice::from_ref(current)),
+    }
+}
+
+pub(super) fn save_completed_turn(
+    db: &crate::db::Database,
+    chat_id: &str,
+    telegram_id: Option<i32>,
+    auto_detect: bool,
+    turn: &[crate::openrouter::ChatMessage],
+) -> anyhow::Result<Vec<i64>> {
+    if auto_detect {
+        db.save_messages(chat_id, &turn[1..])
+    } else if telegram_id.is_some() {
+        let mut ids = save_current_message(db, chat_id, telegram_id, &turn[0])?;
+        ids.extend(db.save_messages(chat_id, &turn[1..])?);
+        Ok(ids)
+    } else {
+        db.save_messages(chat_id, turn)
     }
 }

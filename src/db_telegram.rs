@@ -99,8 +99,9 @@ impl Database {
         }
         tx.execute(
             "UPDATE messages SET role = 'user', content = ?2, name = ?3,
+             created_at = CASE WHEN in_conversation = 0 THEN ?4 ELSE created_at END,
              in_conversation = 1 WHERE id = ?1",
-            params![id, content, message.name],
+            params![id, content, message.name, chrono::Utc::now().timestamp()],
         )?;
         tx.commit()?;
         Ok(id)
