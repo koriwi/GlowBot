@@ -665,6 +665,20 @@ based on incomplete media. Direct mentions use the agent's usual media preparati
 
 ## Image generation API
 
+Optional `openrouter.image_gen_model_guidance` is natural-language selection advice
+appended to `generate_image`, `list_image_models`, and `get_image_model_details`
+tool descriptions wherever each tool is enabled. It is not attached to
+`describe_image`, which analyzes images using the configured vision model.
+Omitted or whitespace-only text adds nothing. It does not enable generation or
+change the configured model; the agent may use it to guide per-request overrides.
+
+`generate_image` returns `generated_images` paths and `response_metadata`, containing
+all OpenRouter JSON response fields, including usage/cost and unknown future fields,
+plus per-image metadata in `data`. Only `data[].b64_json` is omitted because images
+are saved locally. Missing cost stays absent, not zero; agents may report API-reported
+cost when present and must not invent a charge. Metadata is also returned if a
+successful API response has no images or local saving fails.
+
 Tool fields have three roles: `prompt` and `model` are core API fields managed by
 GlowBot (required prompt; optional model override with config fallback). They are
 sent as API fields but stay outside `api_parameters` to avoid two sources of truth.
