@@ -4,15 +4,21 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+#[path = "db_context.rs"]
+mod db_context;
 #[path = "db_embeddings.rs"]
 mod db_embeddings;
 #[path = "db_migrations.rs"]
 mod db_migrations;
 #[path = "db_telegram.rs"]
 mod db_telegram;
+pub(crate) use db_context::{ContextMessage, StoredMessage};
 
 /// Intermediate row type for message loading.
 struct RawMessage {
+    id: i64,
+    telegram_message_id: Option<i32>,
+    reply_to_message_id: Option<i32>,
     role: String,
     content_json: String,
     reasoning: Option<String>,
@@ -79,16 +85,32 @@ impl Database {
         limit: usize,
         since: Option<i64>,
     ) -> anyhow::Result<Vec<ChatMessage>> {
+        Ok(self
+            .recent_message_records(chat_id, limit, since)?
+            .into_iter()
+            .map(|record| record.message)
+            .collect())
+    }
+
+    /// Select recent rows with their identities; ancestry is assembled separately.
+    pub(crate) fn recent_message_records(
+        &self,
+        chat_id: &str,
+        limit: usize,
+        since: Option<i64>,
+    ) -> anyhow::Result<Vec<StoredMessage>> {
         let conn = self.lock_conn();
 
         let sql = if since.is_some() {
-            "SELECT role, content, reasoning, name, tool_calls, tool_call_id
+            "SELECT role, content, reasoning, name, tool_calls, tool_call_id,
+                    id, telegram_message_id, reply_to_message_id
              FROM messages
              WHERE chat_id = ?1 AND in_conversation = 1 AND created_at > ?2
              ORDER BY id DESC
              LIMIT ?3"
         } else {
-            "SELECT role, content, reasoning, name, tool_calls, tool_call_id
+            "SELECT role, content, reasoning, name, tool_calls, tool_call_id,
+                    id, telegram_message_id, reply_to_message_id
              FROM messages
              WHERE chat_id = ?1 AND in_conversation = 1
              ORDER BY id DESC
@@ -106,16 +128,26 @@ impl Database {
 
         let mut msgs = Vec::with_capacity(raws.len());
         for raw in raws {
-            let content: ChatContent = serde_json::from_str(&raw.content_json)
-                .with_context(|| format!("Failed to deserialize content for chat {}", chat_id))?;
-            let tool_calls: Option<Vec<ToolCall>> = raw
-                .tool_calls_json
-                .map(|s| serde_json::from_str(&s))
-                .transpose()
-                .with_context(|| {
-                    format!("Failed to deserialize tool_calls for chat {}", chat_id)
-                })?;
-            msgs.push(ChatMessage {
+            msgs.push(Self::decode_record(raw, chat_id)?);
+        }
+        // rows come back newest-first; reverse to chronological order
+        msgs.reverse();
+        Ok(msgs)
+    }
+
+    fn decode_record(raw: RawMessage, chat_id: &str) -> anyhow::Result<StoredMessage> {
+        let content: ChatContent = serde_json::from_str(&raw.content_json)
+            .with_context(|| format!("Failed to deserialize content for chat {}", chat_id))?;
+        let tool_calls: Option<Vec<ToolCall>> = raw
+            .tool_calls_json
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .with_context(|| format!("Failed to deserialize tool_calls for chat {}", chat_id))?;
+        Ok(StoredMessage {
+            id: raw.id,
+            telegram_message_id: raw.telegram_message_id,
+            reply_to_message_id: raw.reply_to_message_id,
+            message: ChatMessage {
                 role: raw.role,
                 content,
                 reasoning: raw.reasoning,
@@ -123,16 +155,16 @@ impl Database {
                 tool_calls,
                 tool_call_id: raw.tool_call_id,
                 provider_data: None,
-            });
-        }
-        // rows come back newest-first; reverse to chronological order
-        msgs.reverse();
-        Ok(msgs)
+            },
+        })
     }
 
     /// Helper to map a row into a Raw struct for load_messages.
     fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMessage> {
         Ok(RawMessage {
+            id: row.get(6)?,
+            telegram_message_id: row.get(7)?,
+            reply_to_message_id: row.get(8)?,
             role: row.get(0)?,
             content_json: row.get(1)?,
             reasoning: row.get(2)?,

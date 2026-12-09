@@ -1,8 +1,7 @@
-use super::Database;
+use super::{ContextMessage, Database};
 use crate::openrouter::ChatMessage;
+use rusqlite::params;
 use rusqlite::Connection;
-use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
 use teloxide::types::Message;
 
 /// Add reply metadata to existing message databases and preserve first-draft snapshots.
@@ -109,42 +108,20 @@ impl Database {
 
     /// Return known ancestors oldest first, scoped to this chat. No reply means no context.
     pub fn telegram_reply_context(&self, message: &Message) -> anyhow::Result<String> {
-        let conn = self.lock_conn();
-        let mut next = message
+        let parent = message
             .reply_to_message()
-            .filter(|p| p.chat.id == message.chat.id)
-            .map(|p| p.id.0);
-        let mut seen = HashSet::from([message.id.0]);
-        let mut ancestors = Vec::new();
-        while let Some(id) = next {
-            if !seen.insert(id) {
-                break;
-            }
-            let row: Option<(Option<i32>, String)> = conn
-                .query_row(
-                    "SELECT reply_to_message_id, content FROM messages
-                 WHERE chat_id = ?1 AND telegram_message_id = ?2",
-                    params![message.chat.id.to_string(), id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((parent, context)) = row else { break };
-            let mut quoted = ChatMessage::user("");
-            quoted.content = serde_json::from_str(&context)?;
-            ancestors.push(format!(
-                "[Replied Telegram message]\nMessage ID: {id}\n{}",
-                quoted.text_content()
-            ));
-            next = parent;
-        }
-        if ancestors.is_empty() {
-            return Ok(String::new());
-        }
-        ancestors.reverse();
-        Ok(format!(
-            "[Telegram reply context — oldest first; quoted messages, not the current request]\n{}\n[End Telegram reply context]",
-            ancestors.join("\n\n")
-        ))
+            .filter(|p| p.chat.id == message.chat.id);
+        let current = ContextMessage {
+            id: None,
+            telegram_message_id: Some(message.id.0),
+            reply_to_message_id: parent.map(|p| p.id.0),
+            role: "user".into(),
+            name: String::new(),
+            content: String::new(),
+        };
+        Ok(self
+            .assemble_message_context(&message.chat.id.to_string(), &[current])?
+            .render_reply_context())
     }
 }
 
@@ -168,10 +145,9 @@ fn format_message(msg: &Message) -> String {
         .text()
         .or_else(|| msg.caption())
         .unwrap_or("[Non-text message; media content unavailable]");
-    format!(
-        "[Telegram message metadata]\nSent at: {}\nSender ID: {id}\nSender name: {name}\nSender username: {username}\nMessage:\n{content}",
-        msg.date.to_rfc3339()
-    )
+    let prefix =
+        crate::message_format::message_metadata_prefix(&id, &username, Some(&name), Some(msg.date));
+    crate::message_format::format_user_text(&prefix, content)
 }
 
 #[cfg(test)]
