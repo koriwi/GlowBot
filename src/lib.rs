@@ -10,6 +10,7 @@ pub mod git;
 pub mod llm;
 pub mod mcp;
 pub mod media;
+mod message_format;
 pub mod memory;
 pub mod openrouter;
 pub mod reminders;

@@ -39,6 +39,8 @@ pub(crate) async fn process_with_llm_impl(
     media: Option<&crate::media::IngestedMedia>,
     sender_name: Option<&str>,
     sent_at: Option<chrono::DateTime<chrono::Utc>>,
+    reply_context: &str,
+    telegram_id: Option<i32>,
     tools_enabled: bool,
     tg_bot: Option<&teloxide::Bot>,
     interaction: Option<(bool, &str)>,
@@ -127,7 +129,7 @@ pub(crate) async fn process_with_llm_impl(
         crate::openrouter::strip_orphaned_tool_results(&hist)
     };
 
-    let (current_msg, media_complete) = if needs_decision && decider.is_none() {
+    let (mut current_msg, media_complete) = if needs_decision && decider.is_none() {
         let body = format!(
             "User: {} (ID: {})\n{}\n{}\n{}",
             username,
@@ -157,13 +159,16 @@ pub(crate) async fn process_with_llm_impl(
         )
         .await
     };
+    let stored_current_msg = current_msg.clone();
+    super::bot_incoming::prepend_reply_context(&mut current_msg, reply_context);
     if auto_detect {
-        let ids = state
-            .lock()
-            .await
-            .db
-            .save_messages(chat_id, std::slice::from_ref(&current_msg))?;
-        bot_embeddings::embed_saved(state, ids, vec![current_msg.clone()]).await;
+        let ids = super::bot_incoming::save_current_message(
+            &state.lock().await.db,
+            chat_id,
+            telegram_id,
+            &stored_current_msg,
+        )?;
+        bot_embeddings::embed_saved(state, ids, vec![stored_current_msg.clone()]).await;
     }
     if needs_decision {
         if !media_complete {
@@ -364,6 +369,8 @@ pub(crate) async fn process_with_llm_impl(
         turn_messages.push(ChatMessage::assistant(&result));
     }
 
+    // Quoted ancestors belong only in the request, not in stored text or embeddings.
+    turn_messages[0] = stored_current_msg;
     // Store the completed turn in conversation history
     let message_ids = {
         let s = state.lock().await;
@@ -371,13 +378,12 @@ pub(crate) async fn process_with_llm_impl(
             "pipeline: saving turn to DB ({} messages)",
             turn_messages.len()
         );
-        s.db.save_messages(
+        super::bot_incoming::save_completed_turn(
+            &s.db,
             chat_id,
-            if auto_detect {
-                &turn_messages[1..]
-            } else {
-                &turn_messages
-            },
+            telegram_id,
+            auto_detect,
+            &turn_messages,
         )
         .unwrap_or_default()
     };

@@ -11,3 +11,5 @@ include!("bot_tests_config.rs");
 include!("bot_tests_advisor.rs");
 
 include!("bot_tests_decider.rs");
+include!("bot_tests_replies.rs");
+include!("bot_tests_context_tools.rs");

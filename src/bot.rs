@@ -1,6 +1,5 @@
 #[path = "bot_decider.rs"]
 mod bot_decider;
-use crate::commands::{can_interact, parse_command};
 use crate::config::Config;
 use crate::db::Database;
 use crate::git::GitRepo;
@@ -18,11 +17,13 @@ pub use self::bot_event::run_event;
 pub mod bot_models;
 #[path = "bot_pipeline.rs"]
 mod bot_pipeline;
+#[path = "bot_incoming.rs"]
+mod bot_incoming;
+pub use bot_incoming::process_message_impl;
 #[path = "bot_state.rs"]
 mod bot_state;
 #[path = "bot_todos.rs"]
 pub mod bot_todos;
-use self::bot_commands::handle_bot_command_impl;
 pub use self::bot_heartbeat::run_heartbeat_task;
 pub use self::bot_state::{BotState, PendingConfigChange, PendingModelChange};
 use crate::skills::load_all_skills;
@@ -190,6 +191,7 @@ impl GlowBot {
             None,
             bot_username,
             None,
+            None,
         )
         .await
     }
@@ -289,140 +291,6 @@ impl GlowBot {
     ) -> anyhow::Result<()> {
         self::bot_pipeline::ensure_memory_exists_impl(&self.state, chat_id, user_id, username).await
     }
-}
-
-/// Process an incoming message (free function, can be called without the GlowBot lock).
-#[allow(clippy::too_many_arguments)]
-pub async fn process_message_impl(
-    state: &Arc<Mutex<BotState>>,
-    _git_repo: &GitRepo,
-    stop_signals: &Arc<std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
-    chat_id: &str,
-    user_id: &str,
-    username: &str,
-    text: Option<&str>,
-    caption: Option<&str>,
-    media: Option<&crate::media::IngestedMedia>,
-    sender_name: Option<&str>,
-    sent_at: Option<chrono::DateTime<chrono::Utc>>,
-    bot_username: &str,
-    tg_bot: Option<&teloxide::Bot>,
-) -> anyhow::Result<Option<String>> {
-    let text = text.unwrap_or("");
-    let is_command = text.trim().starts_with('/');
-    let is_mention = text.contains(&format!("@{}", bot_username));
-
-    // Check if it's a bot command
-    if let Some(command) = parse_command(text) {
-        log::info!(
-            "bot: parsed command {:?}, dispatching to command handler",
-            command
-        );
-        return handle_bot_command_impl(
-            state,
-            stop_signals,
-            chat_id,
-            user_id,
-            &command,
-            tg_bot,
-            _git_repo,
-        )
-        .await;
-    }
-
-    let is_dm = !chat_id.starts_with('-');
-
-    // Check interaction permissions (groups only — DMs don't have interaction_whitelist)
-    if !is_dm {
-        let chat_config = {
-            let s = state.lock().await;
-            s.config.chat_config(chat_id)
-        };
-        if !can_interact(&chat_config, user_id) {
-            log::info!(
-                "bot: user {} not in interaction whitelist for chat {}, ignoring",
-                user_id,
-                chat_id
-            );
-            return Ok(None);
-        }
-    }
-
-    if !is_dm
-        && {
-            let s = state.lock().await;
-            let chat_config = s.config.chat_config(chat_id);
-            matches!(
-                chat_config.interaction_mode,
-                crate::config::InteractionMode::MentionOnly
-            )
-        }
-        && !is_command
-        && !is_mention
-    {
-        log::info!(
-            "bot: chat {} is mention-only and message was not a mention, ignoring",
-            chat_id
-        );
-        return Ok(None);
-    }
-
-    if is_command && !is_mention {
-        log::info!("bot: message looks like a command but no mention, ignoring");
-        return Ok(None);
-    }
-
-    let (tools_enabled, dm_blocked) = if is_dm {
-        let s = state.lock().await;
-        if s.config.dm_config(chat_id).is_some() {
-            (true, false)
-        } else {
-            (false, true) // blocked
-        }
-    } else {
-        (true, false)
-    };
-
-    if dm_blocked {
-        log::info!(
-            "bot: DM from unknown user {} blocked (dms not enabled and no dm config entry)",
-            user_id
-        );
-        return Ok(Some(format!(
-            "I don't know you yet. Please ask the bot owner to add your user ID (`{}`) to the `dms` section in the config.",
-            user_id
-        )));
-    }
-
-    log::info!(
-        "bot: routing to LLM pipeline (chat={}, user={}, tools_enabled={}, is_dm={}, has_media={})",
-        chat_id,
-        user_id,
-        tools_enabled,
-        is_dm,
-        media.is_some()
-    );
-
-    self::bot_pipeline::process_with_llm_impl(
-        state,
-        _git_repo,
-        stop_signals,
-        chat_id,
-        user_id,
-        username,
-        text,
-        caption,
-        media,
-        sender_name,
-        sent_at,
-        tools_enabled,
-        tg_bot,
-        Some((
-            is_mention || caption.is_some_and(|c| c.contains(&format!("@{}", bot_username))),
-            bot_username,
-        )),
-    )
-    .await
 }
 
 #[cfg(test)]

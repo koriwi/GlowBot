@@ -267,10 +267,6 @@ async fn handle_message(
     let caption = msg.caption().map(|s| s.to_string());
     let media = glowbot::media::IngestedMedia::try_from_message(&msg);
 
-    if text.is_none() && media.is_none() {
-        return; // truly nothing to process (e.g. unsupported message type)
-    }
-
     let chat_id = msg.chat.id.to_string();
     let user_id = msg
         .from
@@ -358,6 +354,7 @@ async fn handle_message(
         Some(sent_at),
         bot_username,
         Some(&tg_bot),
+        Some(&msg),
     )
     .await
     {

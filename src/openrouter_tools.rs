@@ -485,7 +485,7 @@ pub(crate) fn get_recent_messages_tool_definition() -> ToolDefinition {
         def_type: "function".into(),
         function: FunctionDef {
             name: "get_recent_messages".into(),
-            description: "Get the last N messages from this conversation. Call this when you need to recall something from earlier in the chat. Returns a JSON array of recent messages with role, content, and sender name.".into(),
+            description: "Get the last N messages from this conversation. Call this when you need to recall something from earlier in the chat. Returns messages with role, content, sender name, database id, telegram_message_id and reply_to_message_id, plus a shared reply_context array of known ancestors (oldest first within each chain). Ancestors already selected are not repeated. Reply IDs refer to Telegram IDs within this chat; id is the database row ID. Count applies to selected messages, not ancestors.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -708,7 +708,7 @@ pub(crate) fn search_conversations_tool_definition() -> ToolDefinition {
         def_type: "function".into(),
         function: FunctionDef {
             name: "search_conversations".into(),
-            description: "Search past conversation messages by semantic similarity. Use this to find relevant messages from earlier in the chat — e.g. 'that discussion about docker volumes' or 'what did Alice say about the deadline?'. Returns ranked results with similarity scores and content.".into(),
+            description: "Search past conversation messages by semantic similarity. Use this to find relevant messages from earlier in the chat — e.g. 'that discussion about docker volumes' or 'what did Alice say about the deadline?'. Returns ranked results with similarity scores, content, sender and message IDs, plus a shared reply_context array of known ancestors (oldest first within each chain). Shared ancestors and ancestors already selected are not repeated. Reply IDs refer to Telegram IDs within this chat; id is the database row ID. Count applies to search hits, not ancestors.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
