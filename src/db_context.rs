@@ -109,7 +109,9 @@ impl Database {
         ids: &[i64],
     ) -> anyhow::Result<Vec<StoredMessage>> {
         let conn = self.lock_conn();
+        let mut seen = HashSet::new();
         ids.iter()
+            .filter(|id| seen.insert(**id))
             .filter_map(|id| Self::context_record(&conn, chat_id, *id, false).transpose())
             .collect()
     }

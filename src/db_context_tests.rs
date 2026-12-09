@@ -127,3 +127,21 @@ fn preserves_legacy_records_and_skips_nonvisible_ancestors() {
         assert!(!msg.is_visible());
     }
 }
+
+#[test]
+fn hydration_deduplicates_repeated_search_hits_without_changing_rank() {
+    let db = Database::open_in_memory().unwrap();
+    let ids = db
+        .save_messages(
+            "-123",
+            &[ChatMessage::user("First"), ChatMessage::user("Second")],
+        )
+        .unwrap();
+    let records = db
+        .message_records_by_id("-123", &[ids[1], ids[0], ids[1]])
+        .unwrap();
+    assert_eq!(
+        records.iter().map(|m| m.id).collect::<Vec<_>>(),
+        vec![ids[1], ids[0]]
+    );
+}

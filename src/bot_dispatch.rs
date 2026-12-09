@@ -7,6 +7,8 @@ use tokio::sync::Mutex;
 
 #[path = "bot_dispatch_config.rs"]
 pub mod bot_dispatch_config;
+#[path = "bot_dispatch_conversations.rs"]
+mod bot_dispatch_conversations;
 #[path = "bot_dispatch_describe.rs"]
 mod bot_dispatch_describe;
 #[path = "bot_dispatch_image.rs"]
@@ -391,39 +393,7 @@ pub(crate) async fn dispatch_tool(
             }
         }
         "get_recent_messages" => {
-            let count = args["count"].as_i64().unwrap_or(10) as usize;
-            let count = count.clamp(1, 50);
-            let history = {
-                let s = state.lock().await;
-                let cutoff = s.db.get_cutoff(&cid).unwrap_or(None);
-                match s.db.load_messages(&cid, count, cutoff) {
-                    Ok(msgs) => msgs,
-                    Err(e) => {
-                        log::error!(
-                            "Failed to load messages for get_recent_messages tool: {}",
-                            e
-                        );
-                        Vec::new()
-                    }
-                }
-            };
-            let items: Vec<_> = history
-                .iter()
-                .filter(|m| m.role != "tool")
-                .filter(|m| {
-                    // Skip messages with no visible text (empty content or media placeholders).
-                    let text = m.text_content();
-                    !text.trim().is_empty() && text != "[image]" && text != "[audio]"
-                })
-                .map(|m| {
-                    serde_json::json!({
-                        "role": &m.role,
-                        "content": m.text_content(),
-                        "name": m.name.as_deref().unwrap_or("")
-                    })
-                })
-                .collect();
-            serde_json::json!({"messages": items}).to_string()
+            bot_dispatch_conversations::tool_recent_messages(state, &cid, args).await
         }
         "read_config_schema" => bot_dispatch_config::tool_read_config_schema().await,
         "read_config" => bot_dispatch_config::tool_read_config(state).await,
@@ -432,166 +402,9 @@ pub(crate) async fn dispatch_tool(
         "propose_model_change" => {
             bot_dispatch_model::tool_propose_model_change(state, &cid, args, tg_bot).await
         }
-        "ask_advisor" => {
-            let query = args["query"].as_str().unwrap_or("");
-            if query.is_empty() {
-                return "Error: query required".into();
-            }
-
-            let (advice_model, window_size, db, provider) = {
-                let s = state.lock().await;
-                let advice_model = match s.config.advice_model_for_chat(&cid) {
-                    Some(m) => m.to_string(),
-                    None => return "Error: advice model not configured — the ask_advisor tool is disabled.".into(),
-                };
-                let window_size = s.config.conversation.advice_recent_messages_window_size;
-                let db = s.db.clone();
-                let provider = s.config.provider_for_chat(&cid);
-                (advice_model, window_size, db, provider)
-            };
-
-            let recent_messages = if window_size > 0 {
-                match db.load_messages(&cid, window_size, None) {
-                    Ok(msgs) => msgs,
-                    Err(e) => {
-                        log::error!("ask_advisor: failed to load messages: {}", e);
-                        vec![]
-                    }
-                }
-            } else {
-                vec![]
-            };
-
-            let mut advice_messages: Vec<ChatMessage> = vec![
-                ChatMessage::system(
-                    "You are an advisor model. A smaller/cheaper AI model is asking for your private help \
-                     with a question in an ongoing conversation. Below is the recent conversation \
-                     history, followed by the specific question. Respond helpfully with your best \
-                     analysis, opinion, or recommendation. Be concise and direct.\n\n\
-                     Important: Your response goes back to the calling model — NOT directly to the end user. \
-                     The calling model will decide whether to relay parts of your response verbatim or \
-                     use it as internal guidance to continue the conversation on its own."
-                ),
-            ];
-
-            for msg in &recent_messages {
-                // Relabel all messages as "user" so the advisor never sees
-                // "assistant" messages it didn't produce. Use the `name` field
-                // to distinguish human users from the calling model so the
-                // advisor can track who said what.
-                let speaker = if msg.role == "user" {
-                    msg.name.clone().unwrap_or_else(|| "human".into())
-                } else {
-                    "calling_model".into()
-                };
-                advice_messages.push(ChatMessage {
-                    role: "user".into(),
-                    content: msg.content.clone(),
-                    name: Some(speaker),
-                    tool_calls: None,
-                    tool_call_id: None,
-                    reasoning: msg.reasoning.clone(),
-                    provider_data: None,
-                });
-            }
-
-            advice_messages.push(ChatMessage::user_with_name(
-                &format!(
-                    "Here is my question. Please give me your best analysis and advice:\n\n{}",
-                    query
-                ),
-                "calling_model",
-            ));
-
-            let request = crate::openrouter::ChatCompletionRequest {
-                model: advice_model,
-                messages: advice_messages,
-                tools: None,
-                tool_choice: None,
-                modalities: None,
-                image_config: None,
-            };
-
-            let llm = { state.lock().await.llm.clone() };
-            match llm.chat_completion_for_provider(provider, &request).await {
-                Ok(resp) => {
-                    let text = resp
-                        .choices
-                        .into_iter()
-                        .next()
-                        .and_then(|c| c.message.content)
-                        .unwrap_or_default();
-                    let usage_info = match &resp.usage {
-                        Some(u) if u.total_tokens > 0 => {
-                            format!("\n\n[Advisor model usage: {} prompt + {} completion = {} total tokens]",
-                                u.prompt_tokens, u.completion_tokens, u.total_tokens)
-                        }
-                        _ => String::new(),
-                    };
-                    format!("Advisor response:\n{}{}", text, usage_info)
-                }
-                Err(e) => format!("Error calling advisor model: {}", e),
-            }
-        }
+        "ask_advisor" => bot_dispatch_conversations::tool_ask_advisor(state, &cid, args).await,
         "search_conversations" => {
-            let query = args["query"].as_str().unwrap_or("");
-            if query.is_empty() {
-                return "Error: query required".into();
-            }
-            let count = args["count"].as_i64().unwrap_or(5) as usize;
-            let count = count.clamp(1, 10);
-
-            let (embedding_model, search_limit) = {
-                let s = state.lock().await;
-                let cfg = &s.config;
-                (
-                    match &cfg.openrouter.embedding_model {
-                        Some(m) => m.clone(),
-                        None => return "Error: embedding model not configured".into(),
-                    },
-                    cfg.embedding.search_limit,
-                )
-            };
-
-            let llm = { state.lock().await.llm.clone() };
-            let query_embedding = match llm.embeddings(&embedding_model, query).await {
-                Ok(e) => e,
-                Err(e) => return format!("Error embedding query: {}", e),
-            };
-
-            let results = {
-                let s = state.lock().await;
-                s.db.search_embeddings(
-                    &cid,
-                    &query_embedding,
-                    &embedding_model,
-                    count,
-                    search_limit,
-                )
-                .unwrap_or_default()
-            };
-
-            // search_embeddings already excludes tool messages at the SQL level.
-            let top_results: Vec<_> = results
-                .into_iter()
-                .filter(|(_id, _score, text)| {
-                    // Extra safety: skip messages that are just media placeholders.
-                    let t = text.trim();
-                    !t.is_empty() && t != "[image]" && t != "[audio]"
-                })
-                .map(|(_id, score, text)| {
-                    serde_json::json!({
-                        "similarity": format!("{:.4}", score),
-                        "content": text
-                    })
-                })
-                .collect();
-
-            if top_results.is_empty() {
-                "No similar messages found.".into()
-            } else {
-                serde_json::json!({"results": top_results}).to_string()
-            }
+            bot_dispatch_conversations::tool_search_conversations(state, &cid, args).await
         }
         _ => format!("Unknown tool: {}", tool_name),
     }
