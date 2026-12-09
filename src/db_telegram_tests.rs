@@ -18,12 +18,12 @@ fn message(id: i32, text: &str, parent: Option<Message>) -> Message {
 fn reconstructs_chain_from_shallow_snapshots_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");
-    let db = Database::new(&path, dir.path()).unwrap();
+    let db = Database::new(&path, std::path::Path::new("schema")).unwrap();
     let root = message(1, "Root question", None);
     let middle = message(2, "First reply", Some(root));
     db.remember_telegram_message(&middle).unwrap();
     drop(db);
-    let db = Database::new(&path, dir.path()).unwrap();
+    let db = Database::new(&path, std::path::Path::new("schema")).unwrap();
     let leaf = message(3, "Current request", Some(message(2, "First reply", None)));
     db.remember_telegram_message(&leaf).unwrap();
     let context = db.telegram_reply_context(&leaf).unwrap();

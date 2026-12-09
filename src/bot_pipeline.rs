@@ -39,6 +39,7 @@ pub(crate) async fn process_with_llm_impl(
     media: Option<&crate::media::IngestedMedia>,
     sender_name: Option<&str>,
     sent_at: Option<chrono::DateTime<chrono::Utc>>,
+    reply_context: &str,
     tools_enabled: bool,
     tg_bot: Option<&teloxide::Bot>,
     interaction: Option<(bool, &str)>,
@@ -127,7 +128,7 @@ pub(crate) async fn process_with_llm_impl(
         crate::openrouter::strip_orphaned_tool_results(&hist)
     };
 
-    let (current_msg, media_complete) = if needs_decision && decider.is_none() {
+    let (mut current_msg, media_complete) = if needs_decision && decider.is_none() {
         let body = format!(
             "User: {} (ID: {})\n{}\n{}\n{}",
             username,
@@ -157,6 +158,7 @@ pub(crate) async fn process_with_llm_impl(
         )
         .await
     };
+    super::bot_incoming::prepend_reply_context(&mut current_msg, reply_context);
     if auto_detect {
         let ids = state
             .lock()

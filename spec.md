@@ -122,6 +122,8 @@ The data directory is a standalone git repository, not nested inside the applica
 - Sends responses as plain text or Markdown.
 - Tracks chat context: group vs. DM, user identity (ID + username + display name), and Telegram message sent time.
 - Each non-command message sent to the LLM is prefixed with Telegram metadata (`Sent at`, `Sender ID`, `Sender name`, `Sender username`) before the user's text, so the model can reason about who said what and when.
+- Replies include a labeled block of ancestor messages in the current user prompt, ordered oldest to newest, with message IDs, sender identity, timestamps, and text or captions. Quoted bot messages remain quoted context rather than new assistant instructions. This context is also available to the auto-detect decider and alongside current-message media.
+- Telegram supplies only the immediate replied-to message. The bot stores chat-scoped Telegram snapshots and reply links in SQLite, including messages it does not respond to, so longer observed chains survive restarts and conversation-history window trimming. Shallow reply snapshots preserve previously known links. Older ancestors never delivered to the bot cannot be recovered; non-text ancestors include captions or an unavailable-media marker rather than downloading media. Unrelated chat history is not included in the reply block.
 - Shows **typing indicator** (`sendChatAction`) while the LLM is processing a response.
 
 #### Interaction modes

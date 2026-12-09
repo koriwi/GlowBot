@@ -95,6 +95,7 @@ async fn test_process_message_includes_sender_and_sent_time_metadata() {
         Some(sent_at),
         "mybot",
         None,
+        None,
     )
     .await
     .unwrap();

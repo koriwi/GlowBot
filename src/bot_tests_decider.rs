@@ -221,6 +221,7 @@ async fn auto_detect_failed_media_stays_silent_without_calling_decider() {
         None,
         "mybot",
         None,
+        None,
     )
     .await
     .unwrap();
@@ -254,6 +255,7 @@ async fn auto_detect_caption_mention_bypasses_decider() {
         None,
         None,
         "mybot",
+        None,
         None,
     )
     .await

@@ -63,7 +63,7 @@ impl Database {
 }
 
 fn format_message(msg: &Message) -> String {
-    let (id, name, username) = if let Some(chat) = msg.sender_chat() {
+    let (id, name, username) = if let Some(chat) = msg.sender_chat.as_ref() {
         (
             chat.id.to_string(),
             chat.title().unwrap_or("unknown").to_string(),
