@@ -44,8 +44,10 @@ impl Database {
         let conn = Connection::open(db_path)
             .with_context(|| format!("Failed to open database: {}", db_path.display()))?;
 
+        // Consolidate draft reply storage before sqldiff can remove the old table.
+        db_migrations::init_direct(&conn)?;
         match db_migrations::migrate_with_sqldiff(db_path, schema_dir) {
-            Ok(()) => {}
+            Ok(()) => db_telegram::init_storage(&conn)?,
             Err(e) => {
                 log::warn!(
                     "sqldiff migration failed, falling back to direct init: {}",
@@ -82,13 +84,13 @@ impl Database {
         let sql = if since.is_some() {
             "SELECT role, content, reasoning, name, tool_calls, tool_call_id
              FROM messages
-             WHERE chat_id = ?1 AND created_at > ?2
+             WHERE chat_id = ?1 AND in_conversation = 1 AND created_at > ?2
              ORDER BY id DESC
              LIMIT ?3"
         } else {
             "SELECT role, content, reasoning, name, tool_calls, tool_call_id
              FROM messages
-             WHERE chat_id = ?1
+             WHERE chat_id = ?1 AND in_conversation = 1
              ORDER BY id DESC
              LIMIT ?2"
         };

@@ -102,7 +102,7 @@ pub(crate) fn init_direct(conn: &Connection) -> anyhow::Result<()> {
     )
     .context("Failed to initialize database schema")?;
 
-    conn.execute_batch(include_str!("../schema/telegram_messages.sql"))?;
+    super::db_telegram::init_storage(conn)?;
 
     // Migration: add reasoning column if it doesn't exist (for databases
     // created before this column was added).
